@@ -7,11 +7,11 @@ const { execFile } = require('child_process');
 const yargs = require('yargs/yargs');
 const { hideBin } = require('yargs/helpers');
 
-const ROWS = 16;                     // frames per column (top→bottom)
 const DPI = 300;                     // print density
 const DEFAULT_STILLS_PER_SECOND = 1; // 1 still per second
 const DEFAULT_STILL_HEIGHT_IN = 1;   // 1" tall
 const DEFAULT_PAPER_SIZE = '11x17';
+const LAYOUT_MARGIN_IN = 1;          // usable area = paper size minus this margin
 const PAPER_SIZES = {
   '11x17': { width: 11, height: 17 },
   letter: { width: 8.5, height: 11 },
@@ -97,12 +97,17 @@ function computeLayout({ width, height }, { frameHeightInches, frameHeightPx, pa
   const ar = width / height;
   const stillWidthInches = ar * frameHeightInches;
   const stillWidthPx = Math.round(frameHeightPx * ar);
-  let maxCols = Math.floor(pageWidthInches / stillWidthInches);
-  if (maxCols < 1) maxCols = 1;
+  const usableHeightInches = Math.max(frameHeightInches, pageHeightInches - LAYOUT_MARGIN_IN);
+  const usableWidthInches = Math.max(stillWidthInches, pageWidthInches - LAYOUT_MARGIN_IN);
+  const maxRows = Math.max(1, Math.floor(usableHeightInches / frameHeightInches));
+  const maxCols = Math.max(1, Math.floor(usableWidthInches / stillWidthInches));
   return {
     ar,
     stillWidthInches,
     stillWidthPx,
+    usableHeightInches,
+    usableWidthInches,
+    maxRows,
     maxCols,
     pageWpx: Math.round(pageWidthInches * dpi),
     pageHpx: Math.round(pageHeightInches * dpi)
@@ -281,7 +286,8 @@ async function processVideo({ videoPath, tools, stillsPerSecond, frameHeightPx, 
   });
   console.log(`>> Video dims: ${dims.width}x${dims.height} (AR=${layout.ar.toFixed(6)})`);
   console.log(`>> Each still: ${layout.stillWidthPx}px × ${frameHeightPx}px (= ${layout.stillWidthInches.toFixed(4)}" × ${stillHeightInches.toFixed(4)}")`);
-  console.log(`>> Max columns per page (<= ${paperWidthInches}"): ${layout.maxCols}`);
+  console.log(`>> Max columns per page (<= ${layout.usableWidthInches.toFixed(4)}" usable width): ${layout.maxCols}`);
+  console.log(`>> Frames per column (<= ${layout.usableHeightInches.toFixed(4)}" usable height): ${layout.maxRows}`);
 
   // Extract frames scaled to the requested still height
   console.log(`>> Extracting frames at ${stillsPerSecond} fps → ${framesDir}`);
@@ -299,9 +305,9 @@ async function processVideo({ videoPath, tools, stillsPerSecond, frameHeightPx, 
   if (frames.length === 0) die('ERROR: No frames extracted. Check ffmpeg output/codec.');
   console.log(`>> Extracted ${frames.length} frames.`);
 
-  // Build columns (16 tall) — write list files with QUOTED paths
-  console.log('>> Building column images (16 frames per column, top→bottom)…');
-  const frameChunks = chunk(frames, ROWS);
+  // Build columns — write list files with QUOTED paths
+  console.log(`>> Building column images (${layout.maxRows} frames per column, top→bottom)…`);
+  const frameChunks = chunk(frames, layout.maxRows);
   const colFiles = [];
   for (let i = 0; i < frameChunks.length; i++) {
     const listPath = path.join(tmpDir, `col_list_${String(i).padStart(5,'0')}.txt`);
